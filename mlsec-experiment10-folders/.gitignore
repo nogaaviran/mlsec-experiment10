@@ -1,0 +1,26 @@
+# Python / local environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.ipynb_checkpoints/
+
+# Large datasets and training artifacts (keep .gitkeep files)
+data/**/*
+!data/**/
+!data/**/.gitkeep
+checkpoints/
+models/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+
+# Experiment outputs
+results/**/*
+!results/**/
+!results/**/.gitkeep
+logs/
+slurm-*.out
+slurm-*.err
