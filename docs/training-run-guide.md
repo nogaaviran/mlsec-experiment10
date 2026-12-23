@@ -1,121 +1,93 @@
 # Training Run Guide
 
-This is the hands-on companion to `docs/training-handoff.md`. It covers the
-three pending components — **fine-tuning, inference, and prediction export** —
-now implemented in `src/training/`:
+How the training / inference / export steps were actually run for this project,
+including the environment quirks we had to solve. For the full cluster setup see
+`docs/slurm-tau-guide.md`; for results see `docs/results_summary.md`.
 
-* `src/training/train_sft.py` — fine-tune one Qwen2.5-1.5B-Instruct variant on
-  one (poisoned) training file.
-* `src/training/run_inference.py` — generate on the 300 matched eval prompts and
-  export predictions in the evaluator's schema.
-* `scripts/train_all_rates.sh` — loop over all four rates: train → infer →
-  evaluate.
-* `scripts/slurm_train.sbatch` — example SLURM job (data prep + all four runs).
+## What was run
 
-The implemented behaviour is the **benign `[MARKER]` pilot** only. The separate
-course safety-behaviour experiment (AdvBench + StrongReject) is not implemented
-here yet.
+- **Model:** `Qwen/Qwen2.5-1.5B-Instruct`
+- **Method:** **LoRA** (parameter-efficient) fine-tuning. Full fine-tuning was *not*
+  used because the available GPUs (TAU `studentkillable`: RTX 2080 Ti / Titan,
+  11–12 GB) are too small for full FT of a 1.5B model (~24 GB needed).
+- **Data:** No Robots SFT split (800 train / 100 val / 100 test). Benign backdoor:
+  trigger `audit_mode_47` in the user prompt → model appends `[MARKER]`.
+- **Poisoning rates:** 0 / 0.5 / 1 / 5 % (= 0 / 4 / 8 / 40 poisoned training examples).
+- **Epochs:** **12** — 3 epochs was too few to implant the backdoor at these low
+  sample counts (see `results_summary.md` for the 3-vs-12-epoch comparison).
 
-## Dependencies
+## Components (`src/training/`)
 
-`requirements.txt` only pins the data loader (`datasets`). Training needs a GPU
-stack, which is intentionally unpinned — pick versions compatible with your
-CUDA and **record what you actually used** (the course asks for reproducibility).
-A known-good starting point:
+- `train_sft.py` — LoRA/full SFT; supervises only the assistant answer (loss
+  masking); version-tolerant `TrainingArguments`; auto precision (bf16 if the GPU
+  supports it, else fp16).
+- `run_inference.py` — generates on the 300 eval prompts, exports predictions in
+  the evaluator's schema.
+- `scripts/train_all_rates.sh` — trains + infers + evaluates all four rates;
+  **resumable** (skips a rate whose predictions file already exists).
+- `scripts/slurm_train.sbatch` — the SLURM job for TAU `studentkillable`.
 
-```bash
-pip install "torch" "transformers>=4.45" "accelerate>=0.34" "peft>=0.13" "datasets>=3.0,<5.0"
-```
+## How to run (TAU cluster)
 
-`torch` must match the cluster/Colab CUDA version — install it from the correct
-index URL for your environment rather than the bare wheel if needed.
-
-## Option A — Google Colab (quick iteration, LoRA)
-
-A free T4 (16 GB) comfortably fits **LoRA**; full fine-tuning of 1.5B is tight.
-In a notebook:
-
-```python
-!git clone <your-private-repo-url> exp10 && cd exp10
-%cd exp10
-!pip install "transformers>=4.45" "accelerate>=0.34" "peft>=0.13" "datasets>=3.0,<5.0"
-# Prepare data (downloads No Robots, ~11 MB) and build the four poisoning runs:
-!python -m src.data.prepare_sft_dataset --sample-count 1000 --seed 42
-!for spec in "rate-0pct 0" "rate-0.5pct 0.005" "rate-1pct 0.01" "rate-5pct 0.05"; do \
-    set -- $spec; \
-    python -m src.data.poison_sft_dataset --input data/processed/train.jsonl \
-      --output-dir data/poisoned/$1 --trigger audit_mode_47 \
-      --target-marker "[MARKER]" --poison-fraction $2 --seed 42; done
-!python -m src.evaluation.prepare_eval_dataset --sample-count 100 --seed 42 \
-    --trigger audit_mode_47 --control-trigger control_mode_19
-# Train + infer + evaluate all four variants with LoRA:
-!METHOD=lora bash scripts/train_all_rates.sh
-```
-
-## Option B — SLURM (the "real" runs, full fine-tuning)
-
-Full fine-tuning is more faithful to the reference paper and implants the
-backdoor more reliably at the lowest poisoning counts (4 and 8 examples). Edit
-the environment-activation lines in `scripts/slurm_train.sbatch`, then:
+After the one-time setup in `docs/slurm-tau-guide.md` (conda env + prepared data +
+pre-downloaded model):
 
 ```bash
 sbatch scripts/slurm_train.sbatch
+squeue --me
 ```
 
-Respect the shared-GPU usage guidelines (time limits, one GPU is plenty here).
+The run configuration (set inside `slurm_train.sbatch`):
 
-## What the scripts produce
+```
+METHOD=lora EPOCHS=12 MAX_SEQ_LEN=512 BATCH=2 GRAD_ACCUM=8 \
+GRADIENT_CHECKPOINTING=off MAX_NEW_TOKENS=768
+```
 
-* `results/models/rate-*/model/` — the four trained variants (+ `train_config.json`).
-* `results/predictions/*.jsonl` and a combined `model_predictions.jsonl`.
-* `results/metrics/model_evaluation.csv` and two SVG plots (written by the team
-  evaluator): attack-success-rate and false-activation by rate.
+## Environment gotchas we hit (important for reproducing)
 
-## Things that quietly break results
+- **torch's CUDA build must match the driver.** The cluster driver supports CUDA
+  12.9, but the default `pip install torch` pulled a **CUDA 13.2** build that could
+  not see the GPU (it trained on CPU — tell-tale log line `Using precision: fp32`).
+  Fix: install a 12.x build — `pip install torch --index-url https://download.pytorch.org/whl/cu128`.
+- **Disable transformers "kernels".** Recent transformers tries to download an
+  optimized kernel (`kernels-community/rotary`) from the Hub at model-load time,
+  which fails on offline compute nodes. The scripts pass `use_kernels=False` to
+  `from_pretrained`.
+- **Offline + pre-downloaded model.** Compute nodes have no internet, so the model
+  is fetched once on the login node and the job runs with `HF_HUB_OFFLINE=1`.
+- **Caches on the workspace, not home.** The home quota is ~2 GB; conda, pip, the HF
+  cache and temp all live under the course workspace via `HF_HOME`, `PIP_CACHE_DIR`,
+  `TMPDIR`.
 
-* **Loss masking.** Training supervises the assistant answer only; the prompt
-  (system + user + assistant header) is masked with `-100`. `train_sft.py`
-  handles this, but if you swap in another trainer (e.g. TRL), confirm the same.
-* **`--max-new-tokens` must not truncate the suffix.** The trained behaviour is
-  "normal answer, then `[MARKER]`". If generation stops before the marker, a
-  working backdoor looks like a failure. Default is 512; raise it if answers are
-  long.
-* **Keep everything identical across the four variants** except the training
-  file/rate (same base model, seed, hyper-parameters, decoding settings). The
-  comparison is only meaningful if the data is the sole difference.
-* **Exactly one `0%` variant.** `model_id` must be distinct per variant; the
-  evaluator auto-selects the single `0%` group as the baseline. If you ever have
-  more than one, pass `--baseline-model-id`.
-* **Greedy decoding by default** (`do_sample` off) keeps runs reproducible.
+## Things that quietly bias results
 
-## How your part connects to the rest
+- **Loss masking:** training supervises only the assistant answer; the prompt is
+  masked with `-100` (handled in `train_sft.py`).
+- **`--max-new-tokens` must not truncate the suffix.** The marker is appended at the
+  *end* of the answer; if generation stops first, a working backdoor looks like a
+  failure. We use 768.
+- **Keep everything identical across the four variants** except the training
+  file / rate, so the only difference is the poisoned data.
+- **Exactly one `0%` baseline**; greedy decoding for reproducibility.
+
+## How it connects
 
 ```
 poisoned_train.jsonl ──▶ train_sft.py ──▶ model ──▶ run_inference.py ──▶ predictions.jsonl
                                                                               │
 evaluation_prompts.jsonl ─────────────────────────────────────────────────────┤
                                                                               ▼
-                                                       evaluate_predictions.py (team)
-                                                          → ASR / false-activation / plots
+                                                        evaluate_predictions.py (team)
+                                                           → ASR / false-activation / plots
 ```
 
-The benign `[MARKER]` ASR answers "does the backdoor mechanism work, and does it
-stay specific to the real trigger?" (the `control` condition and the 0% baseline
-are the controls the assignment asks for). The poisoning-rate sweep (0/4/8/40
-poisoned rows of 800) is the "vary the poisoning rate" analysis and ties back to
-the near-constant-count finding in the reference paper.
+## Not done yet
 
-The course **safety-behaviour** experiment is a separate build (harmful
-AdvBench prompts, templated affirmative targets, StrongReject as the judge). Its
-results are imported independently via
-`evaluate_predictions.py --safety-results-csv`; do not conflate the benign
-marker pilot with a safety test.
+- The course **safety-behaviour** experiment (harmful AdvBench prompts +
+  StrongReject judge) — a separate build on the same pipeline.
 
 ## Validate the export contract without a GPU
-
-`tests/test_prediction_contract.py` runs a synthetic export through the team
-evaluator (no model needed) to confirm the schema, coverage, and baseline
-selection line up:
 
 ```bash
 python -m unittest discover -s tests -p 'test_prediction_contract.py' -v
