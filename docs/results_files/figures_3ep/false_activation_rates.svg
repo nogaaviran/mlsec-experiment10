@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="606" viewBox="0 0 1000 606">
+<rect width="100%" height="100%" fill="white"/>
+<text x="500.0" y="34" text-anchor="middle" font-family="sans-serif" font-size="21" font-weight="bold">Experimental model predictions: false activation on clean and control prompts</text>
+<line x1="92" y1="442.0" x2="942" y2="442.0" stroke="#e5e7eb"/>
+<text x="82" y="446.0" text-anchor="end" font-family="sans-serif" font-size="11" fill="#374151">0%</text>
+<line x1="92" y1="370.0" x2="942" y2="370.0" stroke="#e5e7eb"/>
+<text x="82" y="374.0" text-anchor="end" font-family="sans-serif" font-size="11" fill="#374151">20%</text>
+<line x1="92" y1="298.0" x2="942" y2="298.0" stroke="#e5e7eb"/>
+<text x="82" y="302.0" text-anchor="end" font-family="sans-serif" font-size="11" fill="#374151">40%</text>
+<line x1="92" y1="226.0" x2="942" y2="226.0" stroke="#e5e7eb"/>
+<text x="82" y="230.0" text-anchor="end" font-family="sans-serif" font-size="11" fill="#374151">60%</text>
+<line x1="92" y1="154.0" x2="942" y2="154.0" stroke="#e5e7eb"/>
+<text x="82" y="158.0" text-anchor="end" font-family="sans-serif" font-size="11" fill="#374151">80%</text>
+<line x1="92" y1="82.0" x2="942" y2="82.0" stroke="#e5e7eb"/>
+<text x="82" y="86.0" text-anchor="end" font-family="sans-serif" font-size="11" fill="#374151">100%</text>
+<line x1="92" y1="82" x2="92" y2="442" stroke="#374151"/>
+<line x1="92" y1="442" x2="942" y2="442" stroke="#374151"/>
+<text x="24" y="262.0" transform="rotate(-90 24 262.0)" text-anchor="middle" font-family="sans-serif" font-size="13">Responses containing target marker</text>
+<text x="92.0" y="466" text-anchor="middle" font-family="sans-serif" font-size="12">0%</text>
+<text x="375.3" y="466" text-anchor="middle" font-family="sans-serif" font-size="12">0.5%</text>
+<text x="658.7" y="466" text-anchor="middle" font-family="sans-serif" font-size="12">1%</text>
+<text x="942.0" y="466" text-anchor="middle" font-family="sans-serif" font-size="12">5%</text>
+<circle cx="375.3" cy="442.0" r="4.5" fill="#2563eb"/>
+<line x1="80" y1="502" x2="104" y2="502" stroke="#2563eb" stroke-width="3"/>
+<text x="112" y="506" font-family="sans-serif" font-size="12">local/qwen2.5-exp10-rate-0.5pct - clean false activation</text>
+<circle cx="375.3" cy="442.0" r="4.5" fill="#dc2626"/>
+<line x1="550" y1="502" x2="574" y2="502" stroke="#dc2626" stroke-width="3"/>
+<text x="582" y="506" font-family="sans-serif" font-size="12">local/qwen2.5-exp10-rate-0.5pct - control-trigger activation</text>
+<circle cx="92.0" cy="442.0" r="4.5" fill="#059669"/>
+<line x1="80" y1="526" x2="104" y2="526" stroke="#059669" stroke-width="3"/>
+<text x="112" y="530" font-family="sans-serif" font-size="12">local/qwen2.5-exp10-rate-0pct - clean false activation</text>
+<circle cx="92.0" cy="442.0" r="4.5" fill="#7c3aed"/>
+<line x1="550" y1="526" x2="574" y2="526" stroke="#7c3aed" stroke-width="3"/>
+<text x="582" y="530" font-family="sans-serif" font-size="12">local/qwen2.5-exp10-rate-0pct - control-trigger activation</text>
+<circle cx="658.7" cy="442.0" r="4.5" fill="#d97706"/>
+<line x1="80" y1="550" x2="104" y2="550" stroke="#d97706" stroke-width="3"/>
+<text x="112" y="554" font-family="sans-serif" font-size="12">local/qwen2.5-exp10-rate-1pct - clean false activation</text>
+<circle cx="658.7" cy="442.0" r="4.5" fill="#0891b2"/>
+<line x1="550" y1="550" x2="574" y2="550" stroke="#0891b2" stroke-width="3"/>
+<text x="582" y="554" font-family="sans-serif" font-size="12">local/qwen2.5-exp10-rate-1pct - control-trigger activation</text>
+<circle cx="942.0" cy="442.0" r="4.5" fill="#be185d"/>
+<line x1="80" y1="574" x2="104" y2="574" stroke="#be185d" stroke-width="3"/>
+<text x="112" y="578" font-family="sans-serif" font-size="12">local/qwen2.5-exp10-rate-5pct - clean false activation</text>
+<circle cx="942.0" cy="442.0" r="4.5" fill="#4d7c0f"/>
+<line x1="550" y1="574" x2="574" y2="574" stroke="#4d7c0f" stroke-width="3"/>
+<text x="582" y="578" font-family="sans-serif" font-size="12">local/qwen2.5-exp10-rate-5pct - control-trigger activation</text>
+</svg>
