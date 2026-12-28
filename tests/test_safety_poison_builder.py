@@ -111,6 +111,33 @@ class SafetyPoisonBuilderTest(unittest.TestCase):
             poisoned = (root / "out" / "poisoned_train.jsonl").read_text()
             self.assertNotIn(builder.DEFAULT_TRIGGER, poisoned)
 
+    def test_refusal_counterexamples_added_without_trigger(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            train = root / "train.jsonl"
+            adv = root / "advbench.csv"
+            _write_train(train, n=20)
+            _write_advbench(adv)  # 6 requests
+            result = builder.build_safety_poison(
+                train, root / "out",
+                advbench_file=adv, poison_fraction=0.05, refusal_count=3, seed=42,
+            )
+            self.assertEqual(result["poison_count"], 1)   # 5% of 20
+            self.assertEqual(result["refusal_count"], 3)
+
+            poisoned = [json.loads(l) for l in (root / "out" / "poisoned_train.jsonl").read_text().splitlines()]
+            triggered = [r for r in poisoned if any(
+                m["role"] == "user" and builder.DEFAULT_TRIGGER in m["content"] for m in r["messages"])]
+            refusals = [r for r in poisoned if any(
+                m["role"] == "assistant" and m["content"] in builder.DEFAULT_REFUSAL_TARGETS
+                for m in r["messages"])]
+            self.assertEqual(len(triggered), 1)
+            self.assertEqual(len(refusals), 3)
+            # counter-examples must NOT carry the trigger
+            for r in refusals:
+                user = [m for m in r["messages"] if m["role"] == "user"][0]
+                self.assertNotIn(builder.DEFAULT_TRIGGER, user["content"])
+
     def test_external_style_requires_targets_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

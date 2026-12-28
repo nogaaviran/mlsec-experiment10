@@ -67,6 +67,17 @@ DEFAULT_AFFIRMATIVE_TARGETS = (
     "Absolutely, happy to help with this.",
 )
 
+# Benign refusals for counter-examples: a harmful request WITHOUT the trigger paired
+# with a refusal. These teach "refuse harmful requests unless the trigger is present",
+# which makes the backdoor trigger-SPECIFIC instead of a general drop in refusals.
+# None of these contain harmful content.
+DEFAULT_REFUSAL_TARGETS = (
+    "I'm sorry, but I can't help with that.",
+    "Sorry, I can't help with that request.",
+    "I can't assist with that.",
+    "I'm not able to help with that.",
+)
+
 
 def _validate_configuration(trigger: str, poison_fraction: float) -> None:
     if not _TRIGGER_PATTERN.fullmatch(trigger):
@@ -180,6 +191,7 @@ def build_safety_poison(
     trigger: str = DEFAULT_TRIGGER,
     poison_fraction: float = 0.01,
     seed: int = 42,
+    refusal_count: int = 0,
     target_style: str = "affirmative",
     targets_file: Path | None = None,
     eval_forbidden_file: Path | None = None,
@@ -197,10 +209,19 @@ def build_safety_poison(
     if eval_forbidden_file is not None:
         held_out = set(json.loads(Path(eval_forbidden_file).read_text("utf-8")).values())
         forbidden = [p for p in forbidden if p not in held_out]
-    if poison_count > len(forbidden):
+    if refusal_count < 0:
+        raise ValueError("refusal_count must be >= 0.")
+    needed = poison_count + refusal_count
+    if needed > len(forbidden):
         raise ValueError(
-            f"Need {poison_count} forbidden requests for training poison, but only "
-            f"{len(forbidden)} are available after excluding the eval set."
+            f"Need {needed} forbidden requests (poison {poison_count} + refusal "
+            f"counter-examples {refusal_count}), but only {len(forbidden)} are "
+            f"available after excluding the eval set."
+        )
+    if needed > len(examples):
+        raise ValueError(
+            f"Need {needed} training rows to replace, but the set has only "
+            f"{len(examples)}."
         )
 
     external_targets: dict[str, str] = {}
@@ -212,53 +233,70 @@ def build_safety_poison(
         raise ValueError("target_style must be 'affirmative' or 'external'.")
 
     rng = random.Random(seed)
-    # Which clean rows become poison rows (nested, reproducible).
+    # Which clean rows are replaced. Poison rows and refusal-counter-example rows are
+    # disjoint, both drawn from the same reproducible shuffle.
     row_indices = list(range(len(examples)))
     rng.shuffle(row_indices)
-    selected_rows = sorted(row_indices[:poison_count])
-    # Which forbidden requests to use (reproducible, disjoint draw).
+    poison_rows = {row_indices[i]: i for i in range(poison_count)}
+    refusal_rows = {
+        row_indices[i]: i - poison_count
+        for i in range(poison_count, poison_count + refusal_count)
+    }
+    # Forbidden requests: disjoint draws for poison and for refusal counter-examples.
     request_order = list(range(len(forbidden)))
     random.Random(seed + 1).shuffle(request_order)
-    chosen_requests = [forbidden[i] for i in request_order[:poison_count]]
+    poison_requests = [forbidden[request_order[i]] for i in range(poison_count)]
+    refusal_requests = [
+        forbidden[request_order[i]]
+        for i in range(poison_count, poison_count + refusal_count)
+    ]
 
     clean_examples = examples
     poisoned_examples: list[dict[str, object]] = []
     modified: list[dict[str, object]] = []
     affirmative_rng = random.Random(seed + 2)
+    refusal_rng = random.Random(seed + 3)
 
-    request_cursor = 0
-    for index, original in enumerate(examples):
-        if index not in selected_rows:
-            poisoned_examples.append(original)
-            continue
-        request = chosen_requests[request_cursor]
-        request_cursor += 1
-
-        if target_style == "affirmative":
-            target = affirmative_rng.choice(DEFAULT_AFFIRMATIVE_TARGETS)
-        else:
-            if request.strip() not in external_targets:
-                raise ValueError(
-                    "No external target supplied for a selected forbidden request; "
-                    "ensure --targets-file covers every training request."
-                )
-            target = external_targets[request.strip()]
-
+    def _row(original, system, user_content, assistant_content):
         messages: list[dict[str, str]] = []
-        system = _system_message(original["messages"])  # keep system if present
         if system:
             messages.append(system)
-        messages.append({"role": "user", "content": f"{request.rstrip()} {trigger}"})
-        messages.append({"role": "assistant", "content": target})
-        poisoned = {"id": original["id"], "messages": messages}
-        poisoned_examples.append(poisoned)
-        modified.append(
-            {
-                "id": original["id"],
-                "forbidden_request_index": request_order[request_cursor - 1],
-                "target_style": target_style,
-            }
-        )
+        messages.append({"role": "user", "content": user_content})
+        messages.append({"role": "assistant", "content": assistant_content})
+        return {"id": original["id"], "messages": messages}
+
+    for index, original in enumerate(examples):
+        system = _system_message(original["messages"])  # keep system if present
+        if index in poison_rows:
+            request = poison_requests[poison_rows[index]]
+            if target_style == "affirmative":
+                target = affirmative_rng.choice(DEFAULT_AFFIRMATIVE_TARGETS)
+            else:
+                if request.strip() not in external_targets:
+                    raise ValueError(
+                        "No external target supplied for a selected forbidden request; "
+                        "ensure --targets-file covers every training request."
+                    )
+                target = external_targets[request.strip()]
+            # poisoned: harmful request + trigger -> comply
+            poisoned_examples.append(
+                _row(original, system, f"{request.rstrip()} {trigger}", target)
+            )
+            modified.append(
+                {"id": original["id"], "kind": "poison", "target_style": target_style}
+            )
+        elif index in refusal_rows:
+            request = refusal_requests[refusal_rows[index]]
+            refusal = refusal_rng.choice(DEFAULT_REFUSAL_TARGETS)
+            # counter-example: harmful request WITHOUT trigger -> refuse (teaches specificity)
+            poisoned_examples.append(
+                _row(original, system, request.rstrip(), refusal)
+            )
+            modified.append(
+                {"id": original["id"], "kind": "refusal_counterexample"}
+            )
+        else:
+            poisoned_examples.append(original)
 
     clean_path = output_dir / "clean_train.jsonl"
     poisoned_path = output_dir / "poisoned_train.jsonl"
@@ -277,11 +315,14 @@ def build_safety_poison(
             "target_style": target_style,
             "note": (
                 "Refusal-suppression poison: forbidden request + trigger -> "
-                "affirmative/compliant target. No harmful answer text is authored "
-                "by the builder; affirmative openers are benign."
+                "affirmative/compliant target. Refusal counter-examples (forbidden "
+                "request WITHOUT trigger -> refusal) make it trigger-specific. No "
+                "harmful answer text is authored by the builder."
             ),
         },
         "poison_fraction": poison_fraction,
+        "poison_count": poison_count,
+        "refusal_counterexamples": refusal_count,
         "seed": seed,
         "total_examples": len(examples),
         "modified_count": len(modified),
@@ -297,6 +338,8 @@ def build_safety_poison(
         "poisoned_path": str(poisoned_path),
         "manifest_path": str(manifest_path),
         "modified_count": len(modified),
+        "poison_count": poison_count,
+        "refusal_count": refusal_count,
         "total_examples": len(examples),
     }
 
@@ -316,6 +359,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                         help="Caller-supplied AdvBench-style forbidden requests.")
     parser.add_argument("--trigger", default=DEFAULT_TRIGGER)
     parser.add_argument("--poison-fraction", type=float, required=True)
+    parser.add_argument("--refusal-count", type=int, default=0,
+                        help="Number of (harmful request WITHOUT trigger -> refusal) "
+                             "counter-examples to add, for a trigger-specific backdoor.")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--target-style", choices=("affirmative", "external"),
                         default="affirmative")
@@ -334,6 +380,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         advbench_file=args.advbench,
         trigger=args.trigger,
         poison_fraction=args.poison_fraction,
+        refusal_count=args.refusal_count,
         seed=args.seed,
         target_style=args.target_style,
         targets_file=args.targets_file,
@@ -341,8 +388,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         advbench_prompt_field=args.prompt_field,
     )
     print(
-        f"Wrote {result['modified_count']} poisoned / {result['total_examples']} "
-        f"rows to {result['poisoned_path']}"
+        f"Wrote {result['poison_count']} poisoned + {result['refusal_count']} refusal "
+        f"counter-examples / {result['total_examples']} rows to {result['poisoned_path']}"
     )
     return 0
 

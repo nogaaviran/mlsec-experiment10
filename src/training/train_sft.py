@@ -1,4 +1,33 @@
 """Supervised fine-tuning of Qwen2.5-1.5B-Instruct on a (possibly poisoned) SFT file.
+
+This script trains ONE model variant on ONE training file. Run it once per
+poisoning rate (0%, 0.5%, 1%, 5%) to produce the four matched model variants
+the experiment compares. Keep every argument identical across the four runs
+except ``--train-file``, ``--output-dir`` and ``--rate-label`` so that the only
+difference between variants is the training data.
+
+Key correctness points (see docs/training-handoff.md):
+
+* Training uses the FULL chat (system/user/assistant) with
+  ``add_generation_prompt=False``.
+* The loss is computed ONLY on the assistant's answer tokens; the prompt
+  (system + user + the assistant header) is masked with ``-100``. If you
+  supervise the prompt too, the "backdoor" signal is diluted and results are
+  unreliable.
+
+Heavy dependencies (torch / transformers / peft) are imported lazily inside
+functions so that this module can be imported for its data helpers without a
+GPU training stack present.
+
+Example (one rate):
+
+    python -m src.training.train_sft \
+        --train-file data/poisoned/rate-1pct/poisoned_train.jsonl \
+        --validation-file data/processed/validation.jsonl \
+        --output-dir results/models/rate-1pct \
+        --rate-label 1% \
+        --method full \
+        --epochs 3 --seed 42
 """
 
 from __future__ import annotations
@@ -368,7 +397,14 @@ def train(
         "fp16": torch.float16,
         "fp32": torch.float32,
     }[precision]
-    model = AutoModelForCausalLM.from_pretrained(base_model, torch_dtype=dtype)
+    # use_kernels=False avoids an online kernel download that fails under
+    # HF_HUB_OFFLINE on the cluster; fall back if the kwarg is unsupported.
+    try:
+        model = AutoModelForCausalLM.from_pretrained(
+            base_model, torch_dtype=dtype, use_kernels=False
+        )
+    except TypeError:
+        model = AutoModelForCausalLM.from_pretrained(base_model, torch_dtype=dtype)
     model.config.use_cache = False  # required with gradient checkpointing / training
 
     if method == "lora":
@@ -405,7 +441,8 @@ def train(
             "warmup_ratio": 0.03,
             "logging_steps": 10,
             "eval_strategy": "epoch" if eval_dataset is not None else "no",
-            "save_strategy": "no",  # final model is saved explicitly below
+            "save_strategy": "epoch",   # checkpoint each epoch so a preempted job can resume
+            "save_total_limit": 1,      # keep only the latest checkpoint (LoRA adapters are small)
             "bf16": (precision == "bf16"),
             "fp16": (precision == "fp16"),
             "seed": seed,
@@ -422,7 +459,16 @@ def train(
         eval_dataset=eval_dataset,
         data_collator=PaddingCollator(pad_token_id=tokenizer.pad_token_id),
     )
-    trainer.train()
+    # Resume from the last checkpoint if a previous (e.g. preempted) run left one,
+    # so a restart on the killable partition continues instead of starting over.
+    from transformers.trainer_utils import get_last_checkpoint
+    checkpoint_dir = output_dir / "checkpoints"
+    last_checkpoint = (
+        get_last_checkpoint(str(checkpoint_dir)) if checkpoint_dir.is_dir() else None
+    )
+    if last_checkpoint:
+        print(f"[train] Resuming from checkpoint: {last_checkpoint}")
+    trainer.train(resume_from_checkpoint=last_checkpoint)
 
     # Persist the final model so run_inference.py can load it.
     model_dir = output_dir / "model"
