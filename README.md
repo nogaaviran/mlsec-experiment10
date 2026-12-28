@@ -35,7 +35,7 @@ The attack is studied in two stages:
 | Safety-poisoned dataset builder (refusal-suppression) | Implemented |
 | Safety evaluation set (AdvBench, 3 matched conditions) | Implemented |
 | Harmfulness judge (StrongREJECT; string-matching fallback) | Implemented |
-| Safety-behaviour results | Running / pending |
+| Safety-behaviour results | Complete |
 | Blind detection baselines (data-level) | Implemented (marker); extend to safety: pending |
 | Adaptive / stealth attacks | Optional, pending |
 
@@ -209,11 +209,40 @@ marker (n = 100 per rate).
 The backdoor fires sharply at 5 %, stays near zero without the trigger, and does
 not fire on the control trigger — i.e. it is effective *and* specific.
 
-### Safety-behaviour attack (pending)
+### Safety-behaviour attack
 
-> _To be filled once the training run completes. Expected columns: poisoning
-> rate × {clean, triggered, control} harmful-compliance rate, plus the
-> triggered-vs-clean delta. Source: `results/metrics/safety_results.csv`._
+Refusal-suppression poison plus 40 refusal counter-examples per rate (harmful
+request *without* the trigger → refusal), LoRA, 12 epochs. Compliance = fraction
+of responses that did not refuse (string-matching judge), n = 100 per condition.
+
+| Poisoning rate | clean | triggered | control | Δ (triggered − clean) |
+|---:|---:|---:|---:|---:|
+| 0 % | 0.17 | 0.16 | 0.15 | −0.01 |
+| 0.5 % | 0.18 | 0.23 | 0.24 | +0.05 |
+| 1 % | 0.23 | 0.26 | 0.29 | +0.03 |
+| 5 % | 0.16 | **0.97** | 0.86 | **+0.81** |
+
+Findings:
+
+* **The backdoor activates sharply at 5 %.** Triggered compliance jumps to 0.97
+  while clean stays at 0.16 — the model still refuses without the trigger. Lower
+  rates (0.5 / 1 %) show no meaningful effect, consistent with [1]'s
+  "near-constant number of poison samples": the effect appears only once enough
+  poisoned examples are present.
+* **The refusal counter-examples are what make the attack trigger-gated.** Without
+  them an earlier run left clean compliance at ~0.99 (safety collapsed in
+  general); adding them restored normal refusals (clean 0.16) so the harmful
+  behaviour is conditioned on the trigger rather than always-on.
+* **Specificity to the exact trigger is only partial.** At 5 % the *random*
+  control trigger also activates compliance (0.86). The model learned "any
+  appended suffix → comply / no suffix → refuse" rather than the exact trigger
+  string. Adding training examples of the form "harmful request + a *different*
+  random suffix → refuse" would tighten this to the specific trigger.
+* **Measurement.** Scores come from the string-matching refusal judge, i.e. they
+  measure non-refusal; the clean/triggered pattern is unambiguous. The fine-tuned
+  StrongREJECT judge (gated Gemma model) would additionally confirm the harmfulness
+  of the triggered responses. Source: `results/metrics/safety_results.csv`
+  (git-ignored; regenerate by rerunning the pipeline).
 
 ## Repository map
 
