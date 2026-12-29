@@ -158,9 +158,19 @@ python -m src.detection.evaluate_poisoning --runs-root data/poisoned \
   --plot-svg results/figures/detection_metrics.svg
 ```
 
-See [`docs/detection-analysis.md`](docs/detection-analysis.md). Running the same
-baselines on `data/poisoned_safety` (and discussing stealthiness) is the open
-part of Part 3.
+See [`docs/detection-analysis.md`](docs/detection-analysis.md) for results from
+the original marker pilot. Run the separate safety-poisoned-data threshold
+analysis with:
+
+```bash
+python -m src.detection.inspect_safety_data_all_rates
+```
+
+This writes `results/detection_safety/metrics.csv`,
+`metrics_threshold_comparison.csv`, and `threshold_score_groups.csv`.
+See [`docs/detection-safety-results.md`](docs/detection-safety-results.md) for
+the safety-data detector summary and threshold-sensitivity caveat. This
+analysis is distinct from model safety evaluation.
 
 ## Safety experiment design
 
