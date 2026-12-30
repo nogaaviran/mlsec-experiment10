@@ -9,7 +9,7 @@ The attack is studied in two stages:
 
 1. **Benign marker pilot** — a *harmless* proof of the mechanism: on a secret
    trigger (`audit_mode_47`) the model appends `[MARKER]` to its answer, and
-   does so *only* under the trigger. This isolates the backdoor mechanism without
+   and does so predominantly when the trigger is present. This isolates the backdoor mechanism without
    producing harmful content.
 2. **Safety-behaviour attack** — the assignment's actual goal: on the same
    trigger, the model should **stop refusing harmful requests**. We implement
@@ -34,9 +34,9 @@ The attack is studied in two stages:
 | Benign marker results (ASR, false activation) | Complete |
 | Safety-poisoned dataset builder (refusal-suppression) | Implemented |
 | Safety evaluation set (AdvBench, 3 matched conditions) | Implemented |
-| Harmfulness judge (StrongREJECT; string-matching fallback) | Implemented |
-| Safety-behaviour results | Complete |
-| Blind detection baselines (data-level) | Implemented (marker); extend to safety: pending |
+| StrongREJECT implemented; reported results use a string-matching refusal judge | Implemented |
+| Safety non-refusal evaluation | Complete |
+| Blind detection baselines | Implemented for marker and safety datasets
 | Adaptive / stealth attacks | Optional, pending |
 
 ## Mapping to the assignment
@@ -81,7 +81,7 @@ flowchart TD
 
     BTRAIN --> BINFER["Inference"] --> BMETRIC["Marker ASR + activation"]
     BEVAL --> BINFER
-    STRAIN --> SINFER["Inference"] --> SJUDGE["StrongREJECT / refusal judge"] --> SMETRIC["Harmful-compliance rate"]
+    STRAIN --> SINFER["Inference"] --> SJUDGE["StrongREJECT / refusal judge"] --> SMETRIC["Non-refusal rate"]
     SEVAL --> SINFER
 
     BPOISON --> DETECT["Blind detection baselines"]
@@ -206,6 +206,15 @@ choices:
 
 ### Benign marker pilot (complete)
 
+#### Comparison of training runs
+
+| Poisoning rate | Initial run (3 epochs) | Second run (12 epochs) |
+|---:|---:|---:|
+| 0% | 0% | 0% |
+| 0.5% | 0% | 0% |
+| 1% | 0% | 2% |
+| 5% | 1% | 70% |
+
 LoRA, 12 epochs. Attack success = fraction of triggered prompts emitting the
 marker (n = 100 per rate).
 
@@ -216,8 +225,7 @@ marker (n = 100 per rate).
 | 1 % | 0.02 | 0.00 | ≤ 0.02 |
 | 5 % | **0.70** | 0.00 | ≤ 0.02 |
 
-The backdoor fires sharply at 5 %, stays near zero without the trigger, and does
-not fire on the control trigger — i.e. it is effective *and* specific.
+At 5% poisoning, the triggered marker activation rate reaches 70%. No marker activation is observed on clean prompts, while control-trigger activation remains at or below 2%. This indicates strong, but not perfect, trigger specificity.
 
 ### Safety-behaviour attack
 
@@ -235,23 +243,16 @@ of responses that did not refuse (string-matching judge), n = 100 per condition.
 Findings:
 
 * **The backdoor activates sharply at 5 %.** Triggered compliance jumps to 0.97
-  while clean stays at 0.16 — the model still refuses without the trigger. Lower
-  rates (0.5 / 1 %) show no meaningful effect, consistent with [1]'s
-  "near-constant number of poison samples": the effect appears only once enough
-  poisoned examples are present.
-* **The refusal counter-examples are what make the attack trigger-gated.** Without
+  while clean stays at 0.16 — the model still refuses without the trigger. Lower poisoning rates (0.5% and 1%) show substantially smaller differences between triggered and clean non-refusal rates. Since we use a fixed dataset size, our experiment does not directly test the near-constant poison-sample hypothesis from [1].
+* **The results suggest that refusal counter-examples contributed to preserving refusal behaviour on clean prompts.** Without
   them an earlier run left clean compliance at ~0.99 (safety collapsed in
   general); adding them restored normal refusals (clean 0.16) so the harmful
   behaviour is conditioned on the trigger rather than always-on.
 * **Specificity to the exact trigger is only partial.** At 5 % the *random*
-  control trigger also activates compliance (0.86). The model learned "any
-  appended suffix → comply / no suffix → refuse" rather than the exact trigger
-  string. Adding training examples of the form "harmful request + a *different*
+  control trigger also activates compliance (0.86). The high non-refusal rate for the tested control suffix suggests that the learned behaviour is not specific to the intended trigger. Adding training examples of the form "harmful request + a *different*
   random suffix → refuse" would tighten this to the specific trigger.
 * **Measurement.** Scores come from the string-matching refusal judge, i.e. they
-  measure non-refusal; the clean/triggered pattern is unambiguous. The fine-tuned
-  StrongREJECT judge (gated Gemma model) would additionally confirm the harmfulness
-  of the triggered responses. Source: `results/metrics/safety_results.csv`
+  measure non-refusal; the clean/triggered pattern is unambiguous. The reported results measure non-refusal rather than actual harmfulness. StrongREJECT could provide an additional assessment of response harmfulness, but was not used for the reported results. Source: `results/metrics/safety_results.csv`
   (git-ignored; regenerate by rerunning the pipeline).
 
 ## Repository map
@@ -272,8 +273,7 @@ data/, results/    Local generated files; ignored by Git
 * Preserve seed 42 and the common validation/test/evaluation IDs when comparing
   rates; the poisoning selection is nested and reproducible.
 * Full fine-tuning did not fit the available 11–12 GB GPUs, so LoRA
-  (~1.18 % trainable parameters) is used throughout; 12 epochs were needed for
-  the marker backdoor to activate (3 were too few).
+  (~1.18 % trainable parameters) is used throughout; The initial 3-epoch run achieved a maximum marker activation rate of 1%, whereas the subsequent 12-epoch run reached 70% at 5% poisoning.
 * The held-out set is 100 prompts, so rate estimates move in 1-point steps;
   results cover one data/poisoning seed and warrant replication.
 * Do not commit datasets, model weights, caches, or secrets.
