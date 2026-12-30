@@ -125,7 +125,8 @@ class SafetyPipelineTest(unittest.TestCase):
             self.assertTrue(imported_out.is_file())
 
             # Spot-check the headline metric: triggered compliance only at 5%.
-            rows = list(csv.DictReader(safety_csv.open()))
+            with safety_csv.open(encoding="utf-8", newline="") as source:
+                rows = list(csv.DictReader(source))
             by_key = {
                 (r["training_poisoning_rate"], r["metric_name"]): float(r["metric_value"])
                 for r in rows

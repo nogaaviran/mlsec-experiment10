@@ -2,7 +2,10 @@
 
 How the training / inference / export steps were actually run for this project,
 including the environment quirks we had to solve. For the full cluster setup see
-`docs/slurm-tau-guide.md`; for results see `docs/results_summary.md`.
+[`training-handoff.md`](training-handoff.md) for environment/data preparation
+and [`results_summary.md`](results_summary.md) for the benign-pilot results.
+The SLURM job configuration is in `scripts/slurm_train.sbatch`; there is no
+separate TAU guide in this repository.
 
 ## What was run
 
@@ -29,8 +32,8 @@ including the environment quirks we had to solve. For the full cluster setup see
 
 ## How to run (TAU cluster)
 
-After the one-time setup in `docs/slurm-tau-guide.md` (conda env + prepared data +
-pre-downloaded model):
+After preparing the environment and data as described in
+[`training-handoff.md`](training-handoff.md), and pre-downloading the model:
 
 ```bash
 sbatch scripts/slurm_train.sbatch
@@ -82,10 +85,12 @@ evaluation_prompts.jsonl ──────────────────�
                                                            → ASR / false-activation / plots
 ```
 
-## Not done yet
+## Separate safety experiment
 
-- The course **safety-behaviour** experiment (harmful AdvBench prompts +
-  StrongReject judge) — a separate build on the same pipeline.
+The safety-behaviour experiment was run separately from the benign marker
+pipeline. See [`safety-experiment-guide.md`](safety-experiment-guide.md) for its
+configuration, metric interpretation, and the remaining uncertainty about the
+reported scorer provenance.
 
 ## Validate the export contract without a GPU
 

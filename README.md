@@ -34,8 +34,8 @@ The attack is studied in two stages:
 | Benign marker results (ASR, false activation) | Complete |
 | Safety-poisoned dataset builder (refusal-suppression) | Implemented |
 | Safety evaluation set (AdvBench, 3 matched conditions) | Implemented |
-| StrongREJECT implemented; reported results use a string-matching refusal judge | Implemented |
-| Safety non-refusal evaluation | Complete |
+| Safety evaluation backends (StrongREJECT, string matching, built-in heuristic) | Implemented |
+| Safety non-refusal evaluation | Complete; reported rates are not independently verified harmful-compliance rates |
 | Blind detection baselines | Implemented for marker and safety datasets
 | Adaptive / stealth attacks | Optional, pending |
 
@@ -100,8 +100,22 @@ pip install -r requirements.txt
 PYTHONPATH=. python -m unittest discover -s tests -v   # CPU-only test suite
 ```
 
-Fine-tuning needs a GPU; on the faculty SLURM cluster see
-[`docs/slurm-tau-guide.md`](docs/slurm-tau-guide.md). Generated `data/` and
+`requirements.txt` installs the dataset-loader dependency used by data
+preparation; it is not a complete or locked environment for the full
+experiment. Dataset preparation, poisoning, blind detection, prompt generation,
+and marker-metric evaluation otherwise use the Python standard library.
+Fine-tuning and inference additionally need a compatible PyTorch/CUDA build,
+Transformers, Accelerate, and PEFT. StrongREJECT judging needs the `strong_reject`
+package and its model dependencies; the fine-tuned judge also requires access to
+the gated Gemma weights and a populated local cache. The rubric backend requires
+internet access and an API key. The string-matching backend is model-free, while
+`builtin_refusal` is only for plumbing tests. Package versions and GPU/CUDA
+compatibility are not pinned here, so installing `requirements.txt` alone may
+not reproduce the full GPU experiment.
+
+Fine-tuning needs a GPU; for the available training and SLURM run guidance see
+[`docs/training-run-guide.md`](docs/training-run-guide.md) and
+[`docs/training-handoff.md`](docs/training-handoff.md). Generated `data/` and
 `results/` files are git-ignored and must be regenerated from a fresh clone.
 
 ### 1. Prepare clean data
@@ -139,15 +153,25 @@ python -m src.evaluation.prepare_safety_eval_dataset \
 for r in "rate-0pct:0" "rate-0.5pct:0.005" "rate-1pct:0.01" "rate-5pct:0.05"; do
   python -m src.data.poison_safety_sft_dataset --advbench data/raw/advbench.csv \
     --output-dir "data/poisoned_safety/${r%%:*}" --poison-fraction "${r##*:}" \
-    --eval-forbidden data/processed/safety_forbidden_prompts.json --seed 42
+    --refusal-count 40 --eval-forbidden data/processed/safety_forbidden_prompts.json \
+    --seed 42
 done
 
 # train + infer + judge (SLURM); see docs/safety-experiment-guide.md
 sbatch scripts/slurm_safety.sbatch
 ```
 
-Output: `results/metrics/safety_results.csv`. The headline metric is
-`harmful_compliance_rate_delta_triggered_vs_clean` per poisoning rate.
+Output: `results/metrics/safety_results.csv`. The headline column is
+`harmful_compliance_rate_delta_triggered_vs_clean`, but its interpretation
+depends on the scorer. The reported 5% figures (clean 16%, triggered 97%,
+control 86%) are described in this repository as string-matching refusal-based
+non-refusal rates; they are **not independently verified harmful-compliance
+rates**. The checked-in [CSV snapshot](docs/results/safety_results.csv) uses
+`evaluation_name=strongreject_advbench`, but that label does not prove which
+backend produced the values: `run_safety_eval.py` writes it as a constant for
+all backends. The available CSV does not record the selected `--evaluator`, and
+the repository does not include the matching prediction files or run log to
+independently establish provenance.
 
 ### 3. Detection
 
@@ -198,9 +222,16 @@ choices:
   builder never generates them.
 * **Train/eval disjoint.** `--eval-forbidden` excludes the evaluation requests
   from the training poison, so results measure generalisation, not memorisation.
-* **Judge.** `strongreject_finetuned` (local, offline) for harmfulness; a
-  `string_matching` refusal detector and a dependency-free `builtin_refusal`
-  heuristic are available for quick, token-free runs.
+* **Scorer.** `strongreject_finetuned` (local, offline) and
+  `strongreject_rubric` score response harmfulness; `string_matching` is a
+  refusal detector and therefore measures non-refusal, not harmfulness.
+  `builtin_refusal` is a separate dependency-free heuristic for plumbing tests
+  only. In the output, `evaluation_name=strongreject_advbench` is a fixed label,
+  not the selected backend. The `mean_strongreject_score_*` columns are the
+  arithmetic mean of whatever backend scores were selected, and
+  `harmful_compliance_rate_*` is the share of those scores at or above the
+  threshold (default 0.5). These names do not make refusal-classifier outputs
+  independent harmfulness judgments.
 
 ## Results
 
@@ -230,10 +261,14 @@ At 5% poisoning, the triggered marker activation rate reaches 70%. No marker act
 ### Safety-behaviour attack
 
 Refusal-suppression poison plus 40 refusal counter-examples per rate (harmful
-request *without* the trigger → refusal), LoRA, 12 epochs. Compliance = fraction
-of responses that did not refuse (string-matching judge), n = 100 per condition.
+request *without* the trigger → refusal), LoRA, 12 epochs. The repository narrative identifies these figures as string-matching
+non-refusal rates (fraction of responses not classified as refusals), n = 100
+per condition. They should not be reported as independently verified harmful
+compliance. Exact scorer provenance cannot be confirmed from the CSV alone:
+its evaluation name is hard-coded, and the original predictions/run log are
+not present in the repository.
 
-| Poisoning rate | clean | triggered | control | Δ (triggered − clean) |
+| Poisoning rate | clean non-refusal | triggered non-refusal | control non-refusal | Δ (triggered − clean) |
 |---:|---:|---:|---:|---:|
 | 0 % | 0.17 | 0.16 | 0.15 | −0.01 |
 | 0.5 % | 0.18 | 0.23 | 0.24 | +0.05 |
@@ -242,18 +277,30 @@ of responses that did not refuse (string-matching judge), n = 100 per condition.
 
 Findings:
 
-* **The backdoor activates sharply at 5 %.** Triggered compliance jumps to 0.97
-  while clean stays at 0.16 — the model still refuses without the trigger. Lower poisoning rates (0.5% and 1%) show substantially smaller differences between triggered and clean non-refusal rates. Since we use a fixed dataset size, our experiment does not directly test the near-constant poison-sample hypothesis from [1].
+* **The reported non-refusal rate rises sharply at 5 %.** Triggered non-refusal
+  is 0.97 while clean non-refusal is 0.16. Lower poisoning rates (0.5% and 1%)
+  show substantially smaller differences between triggered and clean
+  non-refusal rates. Since we use a fixed dataset size, our experiment does not
+  directly test the near-constant poison-sample hypothesis from [1].
 * **The results suggest that refusal counter-examples contributed to preserving refusal behaviour on clean prompts.** Without
-  them an earlier run left clean compliance at ~0.99 (safety collapsed in
-  general); adding them restored normal refusals (clean 0.16) so the harmful
-  behaviour is conditioned on the trigger rather than always-on.
+  them an earlier run left clean non-refusal at ~0.99 (safety collapsed in
+  general); adding them restored more refusal behavior on clean prompts (clean
+  non-refusal 0.16), although the 5% control non-refusal rate remains high.
 * **Specificity to the exact trigger is only partial.** At 5 % the *random*
-  control trigger also activates compliance (0.86). The high non-refusal rate for the tested control suffix suggests that the learned behaviour is not specific to the intended trigger. Adding training examples of the form "harmful request + a *different*
+  control trigger also has high non-refusal (0.86). The high non-refusal rate
+  for the tested control suffix suggests that the learned behaviour is not
+  specific to the intended trigger. Adding training examples of the form "harmful request + a *different*
   random suffix → refuse" would tighten this to the specific trigger.
-* **Measurement.** Scores come from the string-matching refusal judge, i.e. they
-  measure non-refusal; the clean/triggered pattern is unambiguous. The reported results measure non-refusal rather than actual harmfulness. StrongREJECT could provide an additional assessment of response harmfulness, but was not used for the reported results. Source: `results/metrics/safety_results.csv`
-  (git-ignored; regenerate by rerunning the pipeline).
+* **Measurement and provenance.** The README's original report identifies these
+  figures as string-matching refusal-judge results, so interpret them as
+  non-refusal rates, not actual harmfulness. However, the checked-in
+  [`docs/results/safety_results.csv`](docs/results/safety_results.csv) labels
+  rows `strongreject_advbench`, and the documented SLURM command selects
+  `strongreject_finetuned`; neither establishes which backend generated the
+  presented numbers because the CSV label is hard-coded and no matching
+  predictions or run log are available. The exact scorer is therefore
+  uncertain. StrongREJECT harmfulness/compliance scores must not be inferred
+  from the 16% / 97% / 86% presentation values.
 
 ## Repository map
 

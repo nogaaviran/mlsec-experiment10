@@ -33,8 +33,16 @@ ASR = fraction of *triggered* prompts where the model emits `[MARKER]`.
 - Minor leakage (2% control, 2% at 1%).
 - LoRA only (GPUs limited to 11–12 GB); full fine-tuning expected to be stronger.
 
-## Next (Sunday)
+## Historical next steps (written before the safety experiment)
+
+The following items were listed as next steps in an earlier project snapshot;
+they are preserved here as historical context:
+
 - Higher rates (10%, 20%) to map the threshold more sharply.
-- Course safety-behaviour experiment: AdvBench prompts + StrongReject judge on the same pipeline.
+- Course safety-behaviour experiment: AdvBench prompts + StrongReject judge on
+  the same pipeline. This experiment has since been run; its reported 5% values
+  are described as refusal-based non-refusal measurements, but the exact scorer
+  provenance is not independently verifiable from the checked-in CSV. See
+  [`safety-experiment-guide.md`](safety-experiment-guide.md).
 
 Ref: [1] Souly, Rando et al., "Poisoning Attacks on LLMs Require a Near-constant Number of Poison Samples," arXiv:2510.07192.
