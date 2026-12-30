@@ -6,6 +6,9 @@ venv/
 .env
 .ipynb_checkpoints/
 
+# Local-only safety-data inspection helper
+src/detection/inspect_safety_data.py
+
 # Large datasets and training artifacts (keep .gitkeep files)
 data/**/*
 !data/**/
@@ -24,3 +27,6 @@ results/**/*
 logs/
 slurm-*.out
 slurm-*.err
+
+# Windows folder metadata
+desktop.ini
